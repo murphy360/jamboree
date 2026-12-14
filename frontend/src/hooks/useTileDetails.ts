@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { TileLocation } from "./useTileLocations";
+import { nextHistoryLimit, resolveHistoryWindow } from "./historyPaging";
 
 export type TileDailySummary = {
   date: string;
@@ -60,10 +61,6 @@ const DEFAULT_TILE_DETAILS_DEDUPE_TOLERANCE_METERS = Number(
   import.meta.env.VITE_TILE_DETAILS_DEDUPE_TOLERANCE_METERS ?? "20",
 );
 
-function buildDetailsUrl(baseUrl: string, tileUuid: string): string {
-  return buildDetailsUrlWithLimit(baseUrl, tileUuid, DEFAULT_TILE_DETAILS_HISTORY_LIMIT);
-}
-
 function buildDetailsUrlWithLimit(baseUrl: string, tileUuid: string, historyLimit: number): string {
   const url = new URL(`${baseUrl}/tiles/${encodeURIComponent(tileUuid)}/details`, window.location.origin);
   if (Number.isFinite(historyLimit) && historyLimit > 0) {
@@ -79,6 +76,67 @@ function buildDetailsUrlWithLimit(baseUrl: string, tileUuid: string, historyLimi
   return url.toString();
 }
 
+function seedDetails(tileUuid: string, initialLocation: TileLocation): TileDetails {
+  return {
+    tile_uuid: tileUuid,
+    label: initialLocation.label,
+    total_points: 1,
+    returned_points: 1,
+    history_truncated: false,
+    first_observed_at: initialLocation.observed_at,
+    last_observed_at: initialLocation.observed_at,
+    items: [initialLocation],
+    daily_breakdown: [],
+    dwell_clusters: [],
+    custom_areas: [],
+  };
+}
+
+async function fetchDetailsPage(baseUrl: string, tileUuid: string, historyLimit: number): Promise<TileDetails> {
+  const response = await fetch(buildDetailsUrlWithLimit(baseUrl, tileUuid, historyLimit));
+  if (!response.ok) {
+    throw new Error(`Details request failed with ${response.status}`);
+  }
+  return (await response.json()) as TileDetails;
+}
+
+function detailsPageContinues(payload: TileDetails): boolean {
+  return payload.history_truncated && payload.returned_points < payload.total_points;
+}
+
+async function loadPagedDetails(
+  baseUrl: string,
+  tileUuid: string,
+  isCancelled: () => boolean,
+  setDetails: (details: TileDetails) => void,
+): Promise<void> {
+  const pageWindow = resolveHistoryWindow(
+    DEFAULT_TILE_DETAILS_HISTORY_LIMIT,
+    DEFAULT_TILE_DETAILS_INITIAL_BATCH,
+  );
+  let requestedLimit = pageWindow.initialLimit;
+
+  while (!isCancelled()) {
+    const payload = await fetchDetailsPage(baseUrl, tileUuid, requestedLimit);
+    if (!isCancelled()) {
+      setDetails(payload);
+    }
+    if (!detailsPageContinues(payload)) {
+      return;
+    }
+    const nextLimit = nextHistoryLimit(
+      requestedLimit,
+      payload.returned_points,
+      payload.total_points,
+      pageWindow,
+    );
+    if (nextLimit === null) {
+      return;
+    }
+    requestedLimit = nextLimit;
+  }
+}
+
 export function useTileDetails(
   baseUrl: string,
   tileUuid: string | null,
@@ -87,8 +145,9 @@ export function useTileDetails(
 ) {
   const [details, setDetails] = useState<TileDetails | null>(null);
   const [loading, setLoading] = useState(false);
-
   const normalizedBaseUrl = useMemo(() => baseUrl.trim().replace(/\/$/, ""), [baseUrl]);
+  const initialLocationRef = useRef(initialLocation);
+  initialLocationRef.current = initialLocation;
 
   useEffect(() => {
     if (!normalizedBaseUrl || !tileUuid) {
@@ -98,66 +157,15 @@ export function useTileDetails(
     }
 
     let cancelled = false;
-
-    if (initialLocation && initialLocation.tile_uuid === tileUuid) {
-      setDetails({
-        tile_uuid: tileUuid,
-        label: initialLocation.label,
-        total_points: 1,
-        returned_points: 1,
-        history_truncated: false,
-        first_observed_at: initialLocation.observed_at,
-        last_observed_at: initialLocation.observed_at,
-        items: [initialLocation],
-        daily_breakdown: [],
-        dwell_clusters: [],
-        custom_areas: [],
-      });
+    const seeded = initialLocationRef.current;
+    if (seeded && seeded.tile_uuid === tileUuid) {
+      setDetails(seedDetails(tileUuid, seeded));
     }
 
     const loadDetails = async () => {
       setLoading(true);
       try {
-        const targetLimit = Number.isFinite(DEFAULT_TILE_DETAILS_HISTORY_LIMIT) && DEFAULT_TILE_DETAILS_HISTORY_LIMIT > 0
-          ? DEFAULT_TILE_DETAILS_HISTORY_LIMIT
-          : 3000;
-        const initialLimit = Number.isFinite(DEFAULT_TILE_DETAILS_INITIAL_BATCH) && DEFAULT_TILE_DETAILS_INITIAL_BATCH > 0
-          ? Math.min(DEFAULT_TILE_DETAILS_INITIAL_BATCH, targetLimit)
-          : Math.min(1000, targetLimit);
-        const maxLimit = 50_000;
-        const step = Math.max(500, initialLimit);
-        let requestedLimit = initialLimit;
-
-        while (!cancelled) {
-          const response = await fetch(
-            buildDetailsUrlWithLimit(normalizedBaseUrl, tileUuid, requestedLimit),
-          );
-
-          if (!response.ok) {
-            throw new Error(`Details request failed with ${response.status}`);
-          }
-
-          const payload = (await response.json()) as TileDetails;
-          if (!cancelled) {
-            setDetails(payload);
-          }
-
-          if (!payload.history_truncated || payload.returned_points >= payload.total_points) {
-            break;
-          }
-
-          const nextLimit = Math.min(
-            maxLimit,
-            targetLimit,
-            Math.max(requestedLimit + step, payload.returned_points + 1),
-            payload.total_points,
-          );
-          if (nextLimit <= requestedLimit) {
-            break;
-          }
-
-          requestedLimit = nextLimit;
-        }
+        await loadPagedDetails(normalizedBaseUrl, tileUuid, () => cancelled, setDetails);
       } catch {
         // Keep seeded/current details visible if full history loading fails.
       } finally {
@@ -168,11 +176,10 @@ export function useTileDetails(
     };
 
     void loadDetails();
-
     return () => {
       cancelled = true;
     };
-  }, [normalizedBaseUrl, tileUuid, refreshKey]);
+  }, [normalizedBaseUrl, refreshKey, tileUuid]);
 
   return { details, loading };
 }

@@ -2,13 +2,6 @@ import { useEffect, useMemo, useState } from "react";
 import type { TileLocation } from "../hooks/useTileLocations";
 import type { CustomArea, TileDwellCluster } from "../hooks/useTileDetails";
 
-type SelectedHotspot = {
-  latitude: number;
-  longitude: number;
-  label: string;
-  radiusMeters: number;
-} | null;
-
 type TopHotspotsPanelProps = {
   backendUrl: string;
   locations: TileLocation[];
@@ -96,27 +89,93 @@ function formatMinutes(value: number): string {
   return minutes === 0 ? `${hours} hr` : `${hours} hr ${minutes} min`;
 }
 
-export function TopHotspotsPanel({
-  backendUrl,
-  locations,
-  areas,
-  onSelectHotspot,
-}: TopHotspotsPanelProps) {
+async function fetchTileDetails(baseUrl: string, tileUuid: string): Promise<TileDetailsPayload | null> {
+  const response = await fetch(`${baseUrl}/tiles/${encodeURIComponent(tileUuid)}/details`);
+  if (!response.ok) {
+    return null;
+  }
+  return (await response.json()) as TileDetailsPayload;
+}
+
+function emptyBucket(): AggregatedHotspot {
+  return {
+    latitudeSum: 0,
+    longitudeSum: 0,
+    weightedRadiusSum: 0,
+    totalMinutesSpent: 0,
+    totalScoutPoints: 0,
+    scoutIds: new Set<string>(),
+  };
+}
+
+function rememberCluster(
+  grouped: Map<string, AggregatedHotspot>,
+  cluster: TileDwellCluster,
+  tileUuid: string,
+) {
+  const key = `${cluster.latitude.toFixed(4)}:${cluster.longitude.toFixed(4)}`;
+  const current = grouped.get(key) ?? emptyBucket();
+  const sampleWeight = Math.max(cluster.samples, 1);
+  current.latitudeSum += cluster.latitude;
+  current.longitudeSum += cluster.longitude;
+  current.weightedRadiusSum += 50 * sampleWeight;
+  current.totalMinutesSpent += cluster.minutes_spent;
+  current.totalScoutPoints += cluster.samples;
+  current.scoutIds.add(tileUuid);
+  grouped.set(key, current);
+}
+
+function collectHotspots(payloads: TileDetailsPayload[], areas: CustomArea[]): Map<string, AggregatedHotspot> {
+  const grouped = new Map<string, AggregatedHotspot>();
+  payloads.forEach((payload) => {
+    payload.dwell_clusters
+      .filter((cluster) => cluster.samples > 0)
+      .filter((cluster) => !areas.some((area) => pointInPolygon(cluster.latitude, cluster.longitude, area.polygon)))
+      .forEach((cluster) => rememberCluster(grouped, cluster, payload.tile_uuid));
+  });
+  return grouped;
+}
+
+function rankHotspots(grouped: Map<string, AggregatedHotspot>): HotspotRow[] {
+  return [...grouped.entries()]
+    .map(([key, bucket]) => {
+      const count = bucket.scoutIds.size;
+      return {
+        id: key,
+        latitude: bucket.latitudeSum / count,
+        longitude: bucket.longitudeSum / count,
+        radiusMeters: Math.max(35, Math.min(120, bucket.weightedRadiusSum / Math.max(bucket.totalScoutPoints, 1))),
+        totalMinutesSpent: bucket.totalMinutesSpent,
+        totalScoutPoints: bucket.totalScoutPoints,
+        scoutCount: count,
+      } satisfies HotspotRow;
+    })
+    .sort((a, b) => {
+      if (b.totalScoutPoints !== a.totalScoutPoints) {
+        return b.totalScoutPoints - a.totalScoutPoints;
+      }
+      return b.totalMinutesSpent - a.totalMinutesSpent;
+    })
+    .slice(0, 100);
+}
+
+async function loadRankedHotspots(baseUrl: string, tileIds: string[], areas: CustomArea[]): Promise<HotspotRow[]> {
+  const responses = await Promise.all(tileIds.map((tileUuid) => fetchTileDetails(baseUrl, tileUuid)));
+  const payloads = responses.filter((payload): payload is TileDetailsPayload => payload !== null);
+  return rankHotspots(collectHotspots(payloads, areas));
+}
+
+function tileIdsKeyFor(locations: TileLocation[]): string {
+  const unique = Array.from(new Set(locations.map((location) => location.tile_uuid)));
+  unique.sort();
+  return unique.join("|");
+}
+
+function useHotspotRows(backendUrl: string, locations: TileLocation[], areas: CustomArea[]) {
   const [rows, setRows] = useState<HotspotRow[]>([]);
   const [loading, setLoading] = useState(false);
-
-  const normalizedBaseUrl = useMemo(
-    () => backendUrl.trim().replace(/\/$/, ""),
-    [backendUrl],
-  );
-
-  const tileIds = useMemo(() => {
-    const unique = Array.from(new Set(locations.map((location) => location.tile_uuid)));
-    unique.sort();
-    return unique;
-  }, [locations]);
-
-  const tileIdsKey = useMemo(() => tileIds.join("|"), [tileIds]);
+  const normalizedBaseUrl = useMemo(() => backendUrl.trim().replace(/\/$/, ""), [backendUrl]);
+  const tileIdsKey = useMemo(() => tileIdsKeyFor(locations), [locations]);
   const areaKey = useMemo(() => {
     const normalized = [...areas]
       .sort((a, b) => a.area_id.localeCompare(b.area_id))
@@ -130,6 +189,7 @@ export function TopHotspotsPanel({
   }, [areas]);
 
   useEffect(() => {
+    const tileIds = tileIdsKey.length === 0 ? [] : tileIdsKey.split("|");
     if (!normalizedBaseUrl || tileIds.length === 0) {
       setRows([]);
       setLoading(false);
@@ -137,91 +197,39 @@ export function TopHotspotsPanel({
     }
 
     let cancelled = false;
-
-    const load = async () => {
-      setLoading(true);
-      try {
-        const responses = await Promise.all(
-          tileIds.map(async (tileUuid) => {
-            const response = await fetch(`${normalizedBaseUrl}/tiles/${encodeURIComponent(tileUuid)}/details`);
-            if (!response.ok) {
-              return null;
-            }
-            return (await response.json()) as TileDetailsPayload;
-          }),
-        );
-
-        const grouped = new Map<string, AggregatedHotspot>();
-
-        responses
-          .filter((payload): payload is TileDetailsPayload => payload !== null)
-          .forEach((payload) => {
-            payload.dwell_clusters
-              .filter((cluster) => cluster.samples > 0)
-              .filter((cluster) => !areas.some((area) => pointInPolygon(cluster.latitude, cluster.longitude, area.polygon)))
-              .forEach((cluster) => {
-                const key = `${cluster.latitude.toFixed(4)}:${cluster.longitude.toFixed(4)}`;
-                const current = grouped.get(key) ?? {
-                  latitudeSum: 0,
-                  longitudeSum: 0,
-                  weightedRadiusSum: 0,
-                  totalMinutesSpent: 0,
-                  totalScoutPoints: 0,
-                  scoutIds: new Set<string>(),
-                };
-
-                const sampleWeight = Math.max(cluster.samples, 1);
-                current.latitudeSum += cluster.latitude;
-                current.longitudeSum += cluster.longitude;
-                current.weightedRadiusSum += 50 * sampleWeight;
-                current.totalMinutesSpent += cluster.minutes_spent;
-                current.totalScoutPoints += cluster.samples;
-                current.scoutIds.add(payload.tile_uuid);
-                grouped.set(key, current);
-              });
-          });
-
-        const ranked = [...grouped.entries()]
-          .map(([key, bucket]) => {
-            const count = bucket.scoutIds.size;
-            return {
-              id: key,
-              latitude: bucket.latitudeSum / count,
-              longitude: bucket.longitudeSum / count,
-              radiusMeters: Math.max(35, Math.min(120, bucket.weightedRadiusSum / Math.max(bucket.totalScoutPoints, 1))),
-              totalMinutesSpent: bucket.totalMinutesSpent,
-              totalScoutPoints: bucket.totalScoutPoints,
-              scoutCount: count,
-            } satisfies HotspotRow;
-          })
-          .sort((a, b) => {
-            if (b.totalScoutPoints !== a.totalScoutPoints) {
-              return b.totalScoutPoints - a.totalScoutPoints;
-            }
-            return b.totalMinutesSpent - a.totalMinutesSpent;
-          })
-          .slice(0, 100);
-
+    setLoading(true);
+    void loadRankedHotspots(normalizedBaseUrl, tileIds, areas)
+      .then((ranked) => {
         if (!cancelled) {
           setRows(ranked);
         }
-      } catch {
+      })
+      .catch(() => {
         if (!cancelled) {
           setRows([]);
         }
-      } finally {
+      })
+      .finally(() => {
         if (!cancelled) {
           setLoading(false);
         }
-      }
-    };
-
-    void load();
+      });
 
     return () => {
       cancelled = true;
     };
   }, [areas, areaKey, normalizedBaseUrl, tileIdsKey]);
+
+  return { rows, loading };
+}
+
+export function TopHotspotsPanel({
+  backendUrl,
+  locations,
+  areas,
+  onSelectHotspot,
+}: TopHotspotsPanelProps) {
+  const { rows, loading } = useHotspotRows(backendUrl, locations, areas);
 
   if (loading) {
     return <p className="tile-list-empty">Loading hotspots...</p>;

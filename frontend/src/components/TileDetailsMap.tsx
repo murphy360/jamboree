@@ -51,6 +51,59 @@ function FocusSelectedHotspot({ selectedHotspot }: { selectedHotspot?: SelectedH
   return null;
 }
 
+function MapPathMarkers({ history }: { history: TileLocation[] }) {
+  const start = history[0];
+  const end = history[history.length - 1];
+  const path = history.map((item) => [item.latitude, item.longitude] as [number, number]);
+
+  return (
+    <>
+      {path.length > 1 ? <Polyline positions={path} pathOptions={{ color: "#0f766e", weight: 3 }} /> : null}
+      {start ? (
+        <CircleMarker
+          center={[start.latitude, start.longitude]}
+          radius={6}
+          pathOptions={{ color: "#0369a1", fillColor: "#0ea5e9", fillOpacity: 0.8 }}
+        />
+      ) : null}
+      {end ? (
+        <CircleMarker
+          center={[end.latitude, end.longitude]}
+          radius={7}
+          pathOptions={{ color: "#166534", fillColor: "#22c55e", fillOpacity: 0.9 }}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function SelectedHotspotMarker({ selectedHotspot }: { selectedHotspot?: SelectedHotspot | null }) {
+  if (!selectedHotspot) {
+    return null;
+  }
+
+  return (
+    <>
+      <Circle
+        center={[selectedHotspot.latitude, selectedHotspot.longitude]}
+        radius={35}
+        pathOptions={{ color: "#f59e0b", fillColor: "#fde68a", fillOpacity: 0.2, weight: 2 }}
+      />
+      <CircleMarker
+        center={[selectedHotspot.latitude, selectedHotspot.longitude]}
+        radius={12}
+        pathOptions={{ color: "#0f172a", fillColor: "#facc15", fillOpacity: 0.92, weight: 3 }}
+      >
+        <Tooltip permanent direction="top" offset={[0, -10]}>
+          {selectedHotspot.label}
+          <br />
+          {selectedHotspot.latitude.toFixed(5)}, {selectedHotspot.longitude.toFixed(5)}
+        </Tooltip>
+      </CircleMarker>
+    </>
+  );
+}
+
 function DwellClusterMarkers({ clusters, maxMinutes }: { clusters: TileDwellCluster[]; maxMinutes: number }) {
   return (
     <>
@@ -71,10 +124,15 @@ function DwellClusterMarkers({ clusters, maxMinutes }: { clusters: TileDwellClus
   );
 }
 
-export function TileDetailsMap({ history, dwellClusters, customAreas = [], selectedHotspot, showGisLayers = true }: TileDetailsMapProps) {
-  const path = history.map((item) => [item.latitude, item.longitude] as [number, number]);
+function mapCenter(history: TileLocation[]): [number, number] {
   const start = history[0];
-  const end = history[history.length - 1];
+  if (!start) {
+    return DEFAULT_CENTER;
+  }
+  return [start.latitude, start.longitude];
+}
+
+export function TileDetailsMap({ history, dwellClusters, customAreas = [], selectedHotspot, showGisLayers = true }: TileDetailsMapProps) {
   const maxMinutes = dwellClusters.reduce((max, cluster) => Math.max(max, cluster.minutes_spent), 0);
   const [visibleAreaLabels, setVisibleAreaLabels] = useState<Record<string, boolean>>({});
 
@@ -87,54 +145,17 @@ export function TileDetailsMap({ history, dwellClusters, customAreas = [], selec
 
   return (
     <section className="tile-details-map-frame">
-      <MapContainer
-        center={start ? [start.latitude, start.longitude] : DEFAULT_CENTER}
-        zoom={15}
-        className="tile-details-map"
-      >
+      <MapContainer center={mapCenter(history)} zoom={15} className="tile-details-map">
         <FocusSelectedHotspot selectedHotspot={selectedHotspot} />
         <TileLayer
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
         />
         {showGisLayers ? <ArcGISLayers showNSJRegions={true} showSummitLakes={true} /> : null}
-        {path.length > 1 ? <Polyline positions={path} pathOptions={{ color: "#0f766e", weight: 3 }} /> : null}
-        {start ? (
-          <CircleMarker
-            center={[start.latitude, start.longitude]}
-            radius={6}
-            pathOptions={{ color: "#0369a1", fillColor: "#0ea5e9", fillOpacity: 0.8 }}
-          />
-        ) : null}
-        {end ? (
-          <CircleMarker
-            center={[end.latitude, end.longitude]}
-            radius={7}
-            pathOptions={{ color: "#166534", fillColor: "#22c55e", fillOpacity: 0.9 }}
-          />
-        ) : null}
+        <MapPathMarkers history={history} />
         <DwellClusterMarkers clusters={dwellClusters} maxMinutes={maxMinutes} />
         <AreaPolygons areas={customAreas} visibleLabels={visibleAreaLabels} onToggleLabel={toggleAreaLabel} />
-        {selectedHotspot ? (
-          <>
-            <Circle
-              center={[selectedHotspot.latitude, selectedHotspot.longitude]}
-              radius={35}
-              pathOptions={{ color: "#f59e0b", fillColor: "#fde68a", fillOpacity: 0.2, weight: 2 }}
-            />
-            <CircleMarker
-              center={[selectedHotspot.latitude, selectedHotspot.longitude]}
-              radius={12}
-              pathOptions={{ color: "#0f172a", fillColor: "#facc15", fillOpacity: 0.92, weight: 3 }}
-            >
-              <Tooltip permanent direction="top" offset={[0, -10]}>
-                {selectedHotspot.label}
-                <br />
-                {selectedHotspot.latitude.toFixed(5)}, {selectedHotspot.longitude.toFixed(5)}
-              </Tooltip>
-            </CircleMarker>
-          </>
-        ) : null}
+        <SelectedHotspotMarker selectedHotspot={selectedHotspot} />
       </MapContainer>
     </section>
   );

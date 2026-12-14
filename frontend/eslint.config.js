@@ -4,12 +4,27 @@ import react from "eslint-plugin-react";
 import importPlugin from "eslint-plugin-import";
 import tseslint from "typescript-eslint";
 
+const nodeGlobals = {
+  console: "readonly",
+  process: "readonly",
+  URL: "readonly",
+  Buffer: "readonly",
+};
+
 export default [
   {
     ignores: ["dist/**", "node_modules/**", "build/**", "vite.config.ts"],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,
+  {
+    files: ["dev-server.mjs"],
+    languageOptions: {
+      ecmaVersion: 2022,
+      sourceType: "module",
+      globals: nodeGlobals,
+    },
+  },
   {
     files: ["**/*.{ts,tsx}"],
     languageOptions: {

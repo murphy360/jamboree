@@ -55,9 +55,10 @@ def test_merge_barr_polygons_scopes_by_tile_uuid(tmp_path) -> None:
     assert stats.merged_groups == 1
     assert stats.deleted_areas == 0
 
-    all_areas = store.get_areas("global")
-    global_barrels = [a for a in all_areas if a.tile_uuid == "global" and a.name == "Barrels"]
-    other_tile_barr = [a for a in all_areas if a.tile_uuid == "tile_2" and a.name.startswith("BARR")]
+    global_areas = store.get_areas("global")
+    other_areas = store.get_areas("tile_2")
+    global_barrels = [area for area in global_areas if area.name == "Barrels"]
+    other_tile_barr = [area for area in other_areas if area.name.startswith("BARR")]
 
     assert len(global_barrels) == 1
     assert len(other_tile_barr) == 1

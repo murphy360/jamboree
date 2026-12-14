@@ -1,5 +1,6 @@
-# CI from murphy360/standards (templates/ci.yml), trimmed for a repository with no build or tests:
-# the secret scan and actionlint, and the fixed-name result job the main ruleset requires.
+# CI from murphy360/standards (templates/ci.yml): secret scan, actionlint,
+# and the fixed-name result job the main ruleset requires.
+# Frontend and backend jobs run the project checks those templates omit.
 name: ci
 on:
   push:
@@ -24,11 +25,45 @@ jobs:
           # Only the checks that need nothing of the project. standards-check and the lints wait until the
           # project adopts the standard's templates.
           checks: actionlint secret-scan
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install, lint, and build
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run lint
+          npx vite build
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
+      - name: Install and test
+        working-directory: backend
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt
+          python -m pytest
   # The one job a ruleset requires (templates/rulesets/main.json).
   result:
     name: result
     if: always()
-    needs: [checks]
+    needs: [checks, frontend, backend]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
