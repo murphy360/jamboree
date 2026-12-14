@@ -60,11 +60,87 @@ function LeaderboardTable({
   );
 }
 
+function modeClass(active: boolean): string {
+  return active ? "leaderboard-mode-btn is-active" : "leaderboard-mode-btn";
+}
+
+function LeaderboardControls({
+  dateMode,
+  selectedDate,
+  today,
+  onMode,
+  onDate,
+}: {
+  dateMode: "daily" | "overall";
+  selectedDate: string;
+  today: string;
+  onMode: (mode: "daily" | "overall") => void;
+  onDate: (value: string) => void;
+}) {
+  return (
+    <div className="leaderboard-controls">
+      <div className="leaderboard-mode-toggle">
+        <button type="button" className={modeClass(dateMode === "daily")} onClick={() => onMode("daily")}>
+          Daily
+        </button>
+        <button type="button" className={modeClass(dateMode === "overall")} onClick={() => onMode("overall")}>
+          Overall
+        </button>
+      </div>
+      {dateMode === "daily" ? (
+        <input
+          type="date"
+          className="leaderboard-date-input"
+          value={selectedDate}
+          max={today}
+          onChange={(event) => onDate(event.target.value)}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function LeaderboardSections({ data }: { data: ReturnType<typeof useLeaderboard>["data"] }) {
+  return (
+    <div className="leaderboard-sections">
+      <section className="leaderboard-section">
+        <h3>Most Distance</h3>
+        <LeaderboardTable entries={data?.distance ?? []} metric="distance" />
+      </section>
+      <section className="leaderboard-section">
+        <h3>Most Time in Camp Subcamp C1</h3>
+        <LeaderboardTable entries={data?.camp_time ?? []} metric="camp_time" />
+      </section>
+      <section className="leaderboard-section">
+        <h3>Most Time in Patch Trading ("patch trading" or patch+trade)</h3>
+        <LeaderboardTable entries={data?.patch_trading_time ?? []} metric="patch_trading_time" />
+      </section>
+    </div>
+  );
+}
+
+function LeaderboardBody({
+  loading,
+  error,
+  data,
+}: {
+  loading: boolean;
+  error: string | null;
+  data: ReturnType<typeof useLeaderboard>["data"];
+}) {
+  if (loading) {
+    return <p className="leaderboard-status">Loading...</p>;
+  }
+  if (error) {
+    return <p className="leaderboard-status leaderboard-error">Error: {error}</p>;
+  }
+  return <LeaderboardSections data={data} />;
+}
+
 export function LeaderboardPanel({ backendUrl }: LeaderboardPanelProps) {
   const today = new Date().toISOString().slice(0, 10);
   const [dateMode, setDateMode] = useState<"daily" | "overall">("daily");
   const [selectedDate, setSelectedDate] = useState<string>(today);
-
   const queryDate = dateMode === "daily" ? selectedDate : null;
   const { data, loading, error, refresh } = useLeaderboard(backendUrl, queryDate);
 
@@ -76,56 +152,14 @@ export function LeaderboardPanel({ backendUrl }: LeaderboardPanelProps) {
           Refresh
         </button>
       </div>
-
-      <div className="leaderboard-controls">
-        <div className="leaderboard-mode-toggle">
-          <button
-            type="button"
-            className={dateMode === "daily" ? "leaderboard-mode-btn is-active" : "leaderboard-mode-btn"}
-            onClick={() => setDateMode("daily")}
-          >
-            Daily
-          </button>
-          <button
-            type="button"
-            className={dateMode === "overall" ? "leaderboard-mode-btn is-active" : "leaderboard-mode-btn"}
-            onClick={() => setDateMode("overall")}
-          >
-            Overall
-          </button>
-        </div>
-
-        {dateMode === "daily" && (
-          <input
-            type="date"
-            className="leaderboard-date-input"
-            value={selectedDate}
-            max={today}
-            onChange={(e) => setSelectedDate(e.target.value)}
-          />
-        )}
-      </div>
-
-      {loading && <p className="leaderboard-status">Loading...</p>}
-      {error && <p className="leaderboard-status leaderboard-error">Error: {error}</p>}
-      {!loading && !error && (
-        <div className="leaderboard-sections">
-          <section className="leaderboard-section">
-            <h3>Most Distance</h3>
-            <LeaderboardTable entries={data?.distance ?? []} metric="distance" />
-          </section>
-
-          <section className="leaderboard-section">
-            <h3>Most Time in Camp Subcamp C1</h3>
-            <LeaderboardTable entries={data?.camp_time ?? []} metric="camp_time" />
-          </section>
-
-          <section className="leaderboard-section">
-            <h3>Most Time in Patch Trading ("patch trading" or patch+trade)</h3>
-            <LeaderboardTable entries={data?.patch_trading_time ?? []} metric="patch_trading_time" />
-          </section>
-        </div>
-      )}
+      <LeaderboardControls
+        dateMode={dateMode}
+        selectedDate={selectedDate}
+        today={today}
+        onMode={setDateMode}
+        onDate={setSelectedDate}
+      />
+      <LeaderboardBody loading={loading} error={error} data={data} />
     </div>
   );
 }

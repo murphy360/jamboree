@@ -19,3 +19,4 @@ interface ImportMeta {
 }
 
 declare module "leaflet-draw/dist/leaflet.draw.css";
+declare module "leaflet-draw/dist/leaflet.draw.js";

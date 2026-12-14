@@ -1,4 +1,5 @@
-﻿import { useDwellAreaSelect } from "../hooks/useDwellAreaSelect";
+﻿import { useMemo } from "react";
+import { useDwellAreaSelect } from "../hooks/useDwellAreaSelect";
 import { useDwellSorting, type DwellOverallDisplayRow, type DwellTimelineDisplayRow } from "../hooks/useDwellSorting";
 import type { DwellViewMode, DwellTimeFilter } from "../utils/dwellAnalytics";
 import type { TileDetails, AreaPolygonPoint } from "../hooks/useTileDetails";
@@ -113,7 +114,10 @@ function AreaCreateForm({ value, creating, onChange, onConfirm, onCancel }: Area
 }
 
 export function DwellHotspotsPanel({ details, selectedHotspot, onSelectHotspot, onCreateArea }: DwellHotspotsPanelProps) {
-  const areaPolygons = details.custom_areas.map((a) => a.polygon);
+  const areaPolygons = useMemo(
+    () => details.custom_areas.map((area) => area.polygon),
+    [details.custom_areas],
+  );
   const sorting = useDwellSorting(details, areaPolygons);
   const areaSelect = useDwellAreaSelect({ selectableLocations: sorting.selectableLocations, onCreateArea });
 

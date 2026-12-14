@@ -18,6 +18,41 @@ type RawMapFeature = {
   };
 };
 
+function finiteCoordinate(value: unknown): number | null {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function mapPointRecord(item: RawMapFeature, latitude: number, longitude: number): ImportedMapPoint {
+  const name = item.name ?? "Unnamed Point";
+  return {
+    id: item.id ?? `${name}-${latitude}-${longitude}`,
+    name,
+    latitude,
+    longitude,
+    folderName: item.folder_name ?? null,
+  };
+}
+
+function parseMapPoint(item: RawMapFeature): ImportedMapPoint | null {
+  if (item.geometry_type !== "Point") {
+    return null;
+  }
+
+  const coords = item.geometry?.coordinates;
+  if (!Array.isArray(coords) || coords.length < 2) {
+    return null;
+  }
+
+  const longitude = finiteCoordinate(coords[0]);
+  const latitude = finiteCoordinate(coords[1]);
+  if (longitude === null || latitude === null) {
+    return null;
+  }
+
+  return mapPointRecord(item, latitude, longitude);
+}
+
 function isHumanReadableName(name: string): boolean {
   const normalized = name.trim();
   if (!normalized) {
@@ -65,27 +100,7 @@ export function useMapFeatures(baseUrl: string, tileUuid = "global") {
         }
 
         const parsed = payload
-          .filter((item) => item.geometry_type === "Point")
-          .map((item) => {
-            const coords = item.geometry?.coordinates;
-            if (!Array.isArray(coords) || coords.length < 2) {
-              return null;
-            }
-
-            const longitude = Number(coords[0]);
-            const latitude = Number(coords[1]);
-            if (!Number.isFinite(longitude) || !Number.isFinite(latitude)) {
-              return null;
-            }
-
-            return {
-              id: item.id ?? `${item.name ?? "unknown"}-${latitude}-${longitude}`,
-              name: item.name ?? "Unnamed Point",
-              latitude,
-              longitude,
-              folderName: item.folder_name ?? null,
-            } satisfies ImportedMapPoint;
-          })
+          .map((item) => parseMapPoint(item))
           .filter((item): item is ImportedMapPoint => item !== null)
           .filter((item) => isHumanReadableName(item.name));
 
