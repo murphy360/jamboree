@@ -18,3 +18,4 @@ max-statements = 45
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]

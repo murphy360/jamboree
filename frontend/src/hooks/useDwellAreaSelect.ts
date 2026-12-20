@@ -15,6 +15,46 @@ type UseDwellAreaSelectOptions = {
   ) => Promise<void>;
 };
 
+function centerKey(point: AreaPolygonPoint): string {
+  return `${point.latitude.toFixed(6)}:${point.longitude.toFixed(6)}`;
+}
+
+function uniquePoints(points: AreaPolygonPoint[]): AreaPolygonPoint[] {
+  const unique = new Map<string, AreaPolygonPoint>();
+  points.forEach((point) => {
+    unique.set(centerKey(point), point);
+  });
+  return [...unique.values()];
+}
+
+function selectedPoints(locations: SelectableLocationRow[], selectedIds: Set<string>, hotspotOnly: boolean): AreaPolygonPoint[] {
+  return locations
+    .filter((location) => selectedIds.has(location.entryId) && (!hotspotOnly || location.locationKind === "hotspot"))
+    .flatMap((location) => location.centers);
+}
+
+function areaMergeSelection(locations: SelectableLocationRow[], selectedIds: Set<string>) {
+  const selectedAreaLocations = locations.filter(
+    (location) => selectedIds.has(location.entryId) && location.locationKind === "area",
+  );
+  const selectedAreaIds = selectedAreaLocations.map((location) => location.entryId.replace(/^area:/, ""));
+  return {
+    selectedAreaIds,
+    mergeIntoAreaId: selectedAreaIds[0],
+    mergeIntoAreaLabel: selectedAreaLocations[0]?.locationLabel,
+  };
+}
+
+function toggleSelectedId(current: Set<string>, id: string): Set<string> {
+  const next = new Set(current);
+  if (next.has(id)) {
+    next.delete(id);
+  } else {
+    next.add(id);
+  }
+  return next;
+}
+
 export function useDwellAreaSelect({ selectableLocations, onCreateArea }: UseDwellAreaSelectOptions) {
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -22,35 +62,11 @@ export function useDwellAreaSelect({ selectableLocations, onCreateArea }: UseDwe
   const [naming, setNaming] = useState(false);
   const [creating, setCreating] = useState(false);
 
-  const selectedCenters = selectableLocations
-    .filter((location) => selectedIds.has(location.entryId))
-    .flatMap((location) => location.centers);
-
-  const selectedHotspotCenters = selectableLocations
-    .filter((location) => selectedIds.has(location.entryId) && location.locationKind === "hotspot")
-    .flatMap((location) => location.centers);
-
-  const centerKey = (point: AreaPolygonPoint) => `${point.latitude.toFixed(6)}:${point.longitude.toFixed(6)}`;
-  const uniqueCenterMap = new Map<string, AreaPolygonPoint>();
-  selectedCenters.forEach((center) => {
-    uniqueCenterMap.set(centerKey(center), center);
-  });
-  const uniqueCenters = [...uniqueCenterMap.values()];
-
-  const uniqueHotspotCenterMap = new Map<string, AreaPolygonPoint>();
-  selectedHotspotCenters.forEach((center) => {
-    uniqueHotspotCenterMap.set(centerKey(center), center);
-  });
-  const uniqueHotspotCenters = [...uniqueHotspotCenterMap.values()];
-
+  const uniqueCenters = uniquePoints(selectedPoints(selectableLocations, selectedIds, false));
+  const uniqueHotspotCenters = uniquePoints(selectedPoints(selectableLocations, selectedIds, true));
   const canCreate = selectedIds.size >= 2 && uniqueCenters.length >= 3;
-  const selectedAreaLocations = selectableLocations.filter(
-    (location) => selectedIds.has(location.entryId) && location.locationKind === "area",
-  );
-  const selectedAreaIds = selectedAreaLocations.map((location) => location.entryId.replace(/^area:/, ""));
-  const mergeIntoAreaId = selectedAreaIds.length > 0 ? selectedAreaIds[0] : undefined;
-  const mergeIntoAreaLabel = selectedAreaLocations[0]?.locationLabel;
-  const mergeMode = !!mergeIntoAreaId;
+  const mergeSelection = areaMergeSelection(selectableLocations, selectedIds);
+  const mergeMode = Boolean(mergeSelection.mergeIntoAreaId);
 
   function toggleSelectMode() {
     setSelectMode((prev) => !prev);
@@ -60,12 +76,7 @@ export function useDwellAreaSelect({ selectableLocations, onCreateArea }: UseDwe
   }
 
   function toggleId(id: string) {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
+    setSelectedIds((prev) => toggleSelectedId(prev, id));
   }
 
   async function confirmCreate() {
@@ -73,13 +84,15 @@ export function useDwellAreaSelect({ selectableLocations, onCreateArea }: UseDwe
 
     const trimmedName = areaNameInput.trim();
     if (!mergeMode && !trimmedName) return;
-    const requestName = mergeMode ? (mergeIntoAreaLabel ?? trimmedName ?? "Merged Area") : trimmedName;
+    const requestName = mergeMode
+      ? (mergeSelection.mergeIntoAreaLabel ?? trimmedName ?? "Merged Area")
+      : trimmedName;
 
     setCreating(true);
     try {
       await onCreateArea(requestName, uniqueCenters, {
-        mergeIntoAreaId,
-        mergeSourceAreaIds: selectedAreaIds,
+        mergeIntoAreaId: mergeSelection.mergeIntoAreaId,
+        mergeSourceAreaIds: mergeSelection.selectedAreaIds,
         hotspotCenters: uniqueHotspotCenters,
       });
       setNaming(false);
@@ -108,7 +121,7 @@ export function useDwellAreaSelect({ selectableLocations, onCreateArea }: UseDwe
     naming,
     canCreate,
     mergeMode,
-    mergeIntoAreaLabel,
+    mergeIntoAreaLabel: mergeSelection.mergeIntoAreaLabel,
     selectedCenterCount: uniqueCenters.length,
     setNaming,
     creating,
